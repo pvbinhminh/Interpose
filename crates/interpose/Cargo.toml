@@ -1,0 +1,8 @@
+[package]
+name = "interpose"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "interpose"
+path = "src/main.rs"
