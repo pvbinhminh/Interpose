@@ -72,6 +72,7 @@ struct FileTime {
     high_date_time: u32,
 }
 
+
 pub struct ProcessSummary {
     pub pid: u32,
     pub parent_pid: u32,
@@ -95,6 +96,12 @@ pub struct ProcessDetail {
     pub page_faults: Option<u32>,
     pub exit_code: Option<u32>,
 }
+
+pub struct Process{
+    pub detail: ProcessDetail,
+    pub handle: Handle,
+}
+
 
 unsafe extern "system" {
     fn CloseHandle(hObject: HANDLE) -> BOOL;
@@ -253,7 +260,7 @@ pub fn detail(pid: u32) -> Result<ProcessDetail> {
     })
 }
 
-pub(crate) fn open_process(pid: u32) -> Result<Handle> {
+pub fn open_process(pid: u32) -> Result<Handle> {
     let handle = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, 0, pid) };
     if handle.is_null() {
         return Err(AppError::win32(
@@ -264,7 +271,7 @@ pub(crate) fn open_process(pid: u32) -> Result<Handle> {
     Ok(Handle(handle))
 }
 
-pub(crate) fn wide_to_string(chars: &[u16]) -> String {
+pub fn wide_to_string(chars: &[u16]) -> String {
     let end = chars
         .iter()
         .position(|&character| character == 0)
@@ -285,4 +292,20 @@ fn file_time_to_system_time(time: FileTime) -> Option<SystemTime> {
 
 fn file_time_duration(time: FileTime) -> Duration {
     Duration::from_nanos(file_time_ticks(time).saturating_mul(100))
+}
+
+impl Process {
+
+    pub fn new(pid: u32) -> Result<Self> {
+        let detail = detail(pid)?;
+
+
+        Ok(Self {
+            detail,
+            handle: open_process(pid)?,
+        })
+    }
+
+
+
 }
