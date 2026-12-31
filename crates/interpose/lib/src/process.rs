@@ -136,7 +136,7 @@ unsafe extern "system" {
     ) -> BOOL;
 }
 
-pub fn list() -> Result<Vec<ProcessSummary>> {
+pub fn list_processes() -> Result<Vec<ProcessSummary>> {
     let snapshot = Handle::from_raw(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) })
         .ok_or_else(|| {
             AppError::win32("CreateToolhelp32Snapshot(processes)", unsafe {
@@ -162,8 +162,8 @@ pub fn list() -> Result<Vec<ProcessSummary>> {
     Ok(processes)
 }
 
-pub fn detail(pid: u32) -> Result<ProcessDetail> {
-    let summary = list()?.into_iter().find(|entry| entry.pid == pid);
+pub fn get_process_detail(pid: u32) -> Result<(ProcessDetail,Handle)> {
+    let summary = list_processes()?.into_iter().find(|entry| entry.pid == pid);
     let handle = open_process(pid)?;
 
     let mut path_buffer = vec![0u16; 32768];
@@ -235,7 +235,8 @@ pub fn detail(pid: u32) -> Result<ProcessDetail> {
         ),
     };
 
-    Ok(ProcessDetail {
+
+    let detail = ProcessDetail{
         pid,
         name,
         path,
@@ -257,7 +258,9 @@ pub fn detail(pid: u32) -> Result<ProcessDetail> {
         exit_code: exit_code_ok
             .then(|| exit_code)
             .filter(|code| *code != STILL_ACTIVE),
-    })
+    };
+
+    Ok((detail, handle))
 }
 
 pub fn open_process(pid: u32) -> Result<Handle> {
@@ -295,14 +298,25 @@ fn file_time_duration(time: FileTime) -> Duration {
 }
 
 impl Process {
-
-    pub fn new(pid: u32) -> Result<Self> {
-        let detail = detail(pid)?;
-
+    pub fn from_name(name: &str) -> Result<Self> {
+        let summary = list_processes()?
+            .into_iter()
+            .find(|entry| entry.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| AppError::new(format!("process '{name}' not found")))?;
+        let (detail, handle) = get_process_detail(summary.pid)?;
 
         Ok(Self {
             detail,
-            handle: open_process(pid)?,
+            handle,
+        })
+    }
+
+    pub fn new(pid: u32) -> Result<Self> {
+        let (detail, handle) = get_process_detail(pid)?;
+
+        Ok(Self {
+            detail,
+            handle,
         })
     }
 

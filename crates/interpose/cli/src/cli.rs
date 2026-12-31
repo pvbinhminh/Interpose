@@ -45,13 +45,13 @@ where
             Ok(())
         }
         Command::ProcessList => {
-            let processes = process::list()?;
+            let processes = process::list_processes()?;
             output::print_processes(&processes);
             Ok(())
         }
         Command::ProcessInfo(pid) => {
-            let info = process::detail(pid)?;
-            output::print_process(&info);
+            let info = process::get_process_detail(pid)?;
+            output::print_process(&info.0);
             Ok(())
         }
         Command::ModuleList(pid) => {
