@@ -1,0 +1,11 @@
+[package]
+name = "test-client"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "test-client"
+path = "src/main.rs"
+
+[dependencies]
+interpose = { path = "../crates/interpose/lib" }

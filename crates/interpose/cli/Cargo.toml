@@ -1,0 +1,11 @@
+[package]
+name = "interpose-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "interpose"
+path = "src/main.rs"
+
+[dependencies]
+interpose = { path = "../lib" }

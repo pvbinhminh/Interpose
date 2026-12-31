@@ -7,6 +7,20 @@ name = "interpose"
 version = "0.1.0"
 
 [[package]]
+name = "interpose-cli"
+version = "0.1.0"
+dependencies = [
+ "interpose",
+]
+
+[[package]]
+name = "test-client"
+version = "0.1.0"
+dependencies = [
+ "interpose",
+]
+
+[[package]]
 name = "test-library"
 version = "0.1.0"
 

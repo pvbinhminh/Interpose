@@ -2,9 +2,11 @@
 resolver = "3"
 
 members = [
-    "crates/interpose",
+    "crates/interpose/lib",
+    "crates/interpose/cli",
     "test-target",
     "test-library",
+    "test-client"
 ]
 
 [workspace.package]

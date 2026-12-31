@@ -1,6 +1,7 @@
-use std::path::PathBuf;
+use interpose::{AppError, Result,memory, module, pe, process};
+use crate::output;
 
-use crate::{AppError, Result, memory, module, output, pe, process};
+use std::path::PathBuf;
 
 const USAGE: &str = "\
 interpose - inspect local Windows processes, modules, memory, and PE files

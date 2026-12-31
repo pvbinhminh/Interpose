@@ -1,9 +1,8 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-use crate::memory::MemoryRegion;
-use crate::module::ModuleInfo;
-use crate::pe::PeInfo;
-use crate::process::{ProcessDetail, ProcessSummary};
+use interpose::memory::MemoryRegion;
+use interpose::module::ModuleInfo;
+use interpose::pe::PeInfo;
+use interpose::process::{ProcessDetail, ProcessSummary};
 
 pub fn print_processes(processes: &[ProcessSummary]) {
     println!("{:<7} {:<7} {:<9} {}", "PID", "PPID", "Threads", "Name");
