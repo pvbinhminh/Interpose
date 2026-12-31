@@ -39,7 +39,24 @@ unsafe extern "system" {
         lpBuffer: *mut MemoryBasicInformation,
         dwLength: usize,
     ) -> usize;
-    fn GetLastError() -> u32;
+
+    pub (crate)fn ReadProcessMemory(
+        hProcess: HANDLE,
+        lpBaseAddress: *const c_void,
+        lpBuffer: *mut c_void,
+        nSize: usize,
+        lpNumberOfBytesRead: *mut usize,
+    ) -> i32;
+
+    pub (crate)fn WriteProcessMemory(
+        hProcess: HANDLE,
+        lpBaseAddress: *mut c_void,
+        lpBuffer: *const c_void,
+        nSize: usize,
+        lpNumberOfBytesWritten: *mut usize,
+    ) -> i32;
+
+    pub (crate)fn GetLastError() -> u32;
 }
 
 pub fn regions(pid: u32) -> Result<Vec<MemoryRegion>> {

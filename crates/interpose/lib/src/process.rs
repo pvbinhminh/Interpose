@@ -1,7 +1,9 @@
 use std::os::windows::raw::HANDLE;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::{AppError, Result};
+
+use crate::{AppError, Result,memory};
+
 
 type BOOL = i32;
 
@@ -98,8 +100,8 @@ pub struct ProcessDetail {
 }
 
 pub struct Process{
-    pub detail: ProcessDetail,
-    pub handle: Handle,
+    detail: ProcessDetail,
+    handle: Handle,
 }
 
 
@@ -298,6 +300,8 @@ fn file_time_duration(time: FileTime) -> Duration {
 }
 
 impl Process {
+
+    // Create a new Process instance from a process name (first match).
     pub fn from_name(name: &str) -> Result<Self> {
         let summary = list_processes()?
             .into_iter()
@@ -321,5 +325,53 @@ impl Process {
     }
 
 
+    pub fn detail(&self) -> &ProcessDetail {
+        &self.detail
+    }
+
+
+    pub fn handle(&self) -> &Handle {
+        &self.handle
+    }
+
+    pub fn read_memory(&self, address: usize, buffer: &mut [u8]) -> Result<usize> {
+        let mut bytes_read: usize = 0;
+        let ok = unsafe {
+            memory::ReadProcessMemory(
+                self.handle.as_raw(),
+                address as *const std::ffi::c_void,
+                buffer.as_mut_ptr() as *mut std::ffi::c_void,
+                buffer.len(),
+                &mut bytes_read,
+            )
+        };
+        if ok == 0 {
+            return Err(AppError::win32(
+                &format!("ReadProcessMemory(PID {}, Address {:#X})", self.detail.pid, address),
+                unsafe { memory::GetLastError() },
+            ));
+        }
+        Ok(bytes_read)
+    }
+
+    pub fn write_memory(&self, address: usize, buffer: &[u8]) -> Result<usize> {
+        let mut bytes_written: usize = 0;
+        let ok = unsafe {
+            memory::WriteProcessMemory(
+                self.handle.as_raw(),
+                address as *mut std::ffi::c_void,
+                buffer.as_ptr() as *const std::ffi::c_void,
+                buffer.len(),
+                &mut bytes_written,
+            )
+        };
+        if ok == 0 {
+            return Err(AppError::win32(
+                &format!("WriteProcessMemory(PID {}, Address {:#X})", self.detail.pid, address),
+                unsafe { memory::GetLastError() },
+            ));
+        }
+        Ok(bytes_written)
+    }
 
 }
