@@ -1,16 +1,17 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 
-use crate::{AppError, Result, memory, winapi};
+use crate::{AppError, Result, winapi};
 
 use crate::winapi::{
     Handle, 
-    PROCESS_QUERY_INFORMATION, PROCESS_VM_READ, STILL_ACTIVE, FILETIME_TO_UNIX_EPOCH, 
+    PROCESS_QUERY_INFORMATION, PROCESS_VM_READ, STILL_ACTIVE, 
     GetLastError, QueryFullProcessImageNameW, GetProcessTimes, 
     FileTime, GetPriorityClass, ProcessMemoryCounters, 
     GetProcessMemoryInfo, GetExitCodeProcess, OpenProcess, CreateToolhelp32Snapshot,
      Process32FirstW, Process32NextW,TH32CS_SNAPPROCESS,ProcessEntry32};
 
+const FILETIME_TO_UNIX_EPOCH: u64 = 11_644_473_600 * 10_000_000;
 
 pub struct ProcessSummary {
     pub pid: u32,
@@ -184,7 +185,9 @@ pub fn open_process(pid: u32, access: u32) -> Result<Handle> {
             unsafe { GetLastError() },
         ));
     }
-    Ok(Handle(handle))
+
+    Handle::from_raw(handle)
+    .ok_or_else(|| AppError::new("Invalid process handle"))
 }
 
 pub fn wide_to_string(chars: &[u16]) -> String {
