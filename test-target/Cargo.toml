@@ -2,6 +2,9 @@
 name = "test-target"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Long-running helper process used for manual integration testing"
 
 [[bin]]
 name = "test-target"

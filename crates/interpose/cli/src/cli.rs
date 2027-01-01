@@ -1,21 +1,26 @@
-use interpose::{AppError, Result,memory, module, pe, process};
+use std::path::PathBuf;
+
+use interpose::{AppError, Result, memory, module, pe, process};
+
 use crate::output;
 
-use std::path::PathBuf;
+/// Upper bound for `memory read`, to keep accidental dumps small.
+const MAX_DUMP_LENGTH: usize = 1024 * 1024;
 
 const USAGE: &str = "\
 interpose - inspect local Windows processes, modules, memory, and PE files
 
 Usage:
-  interpose process list                  List running processes
-  interpose process info <PID>            Show basic information for a process
-  interpose module list <PID>             List modules loaded by a process
-  interpose memory regions <PID>          List virtual memory regions of a process
-  interpose pe info <PATH>                Show metadata from a PE file
-  interpose help                          Show this help
-  interpose version                       Show the version
+  interpose process list                          List running processes
+  interpose process info <PID>                    Show detailed information for a process
+  interpose module list <PID>                     List modules loaded by a process
+  interpose memory regions <PID>                  List virtual memory regions of a process
+  interpose memory read <PID> <ADDRESS> <LENGTH>  Dump bytes from process memory
+  interpose pe info <PATH>                        Show metadata from a PE file
+  interpose help                                  Show this help
+  interpose version                               Show the version
 
-Commands without a required PID: process list, help, version.
+<ADDRESS> and <LENGTH> accept decimal or 0x-prefixed hexadecimal values.
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -24,6 +29,11 @@ enum Command {
     ProcessInfo(u32),
     ModuleList(u32),
     MemoryRegions(u32),
+    MemoryRead {
+        pid: u32,
+        address: usize,
+        length: usize,
+    },
     PeInfo(PathBuf),
     Help,
     Version,
@@ -50,8 +60,8 @@ where
             Ok(())
         }
         Command::ProcessInfo(pid) => {
-            let info = process::get_process_detail(pid)?;
-            output::print_process(&info.0);
+            let detail = process::get_process_detail(pid)?;
+            output::print_process(&detail);
             Ok(())
         }
         Command::ModuleList(pid) => {
@@ -62,6 +72,16 @@ where
         Command::MemoryRegions(pid) => {
             let regions = memory::regions(pid)?;
             output::print_memory_regions(pid, &regions);
+            Ok(())
+        }
+        Command::MemoryRead {
+            pid,
+            address,
+            length,
+        } => {
+            let opened = process::Process::open(pid)?;
+            let bytes = opened.read_bytes(address, length)?;
+            output::print_memory_bytes(pid, address, &bytes);
             Ok(())
         }
         Command::PeInfo(path) => {
@@ -113,6 +133,27 @@ fn parse(args: &[String]) -> Result<Command> {
                 ensure_no_extra(args, 3)?;
                 Ok(Command::MemoryRegions(pid))
             }
+            Some("read") => {
+                let pid = parse_pid(args, 2)?;
+                let address = parse_number(args, 3, "<ADDRESS>")?;
+                let length = parse_number(args, 4, "<LENGTH>")?;
+                ensure_no_extra(args, 5)?;
+                if length == 0 {
+                    return Err(AppError::invalid_argument(
+                        "invalid <LENGTH> '0': must be greater than zero",
+                    ));
+                }
+                if length > MAX_DUMP_LENGTH {
+                    return Err(AppError::invalid_argument(format!(
+                        "invalid <LENGTH> '{length}': must not exceed {MAX_DUMP_LENGTH} bytes"
+                    )));
+                }
+                Ok(Command::MemoryRead {
+                    pid,
+                    address,
+                    length,
+                })
+            }
             Some(other) => Err(AppError::new(format!(
                 "unknown memory subcommand '{other}'\n\n{USAGE}"
             ))),
@@ -149,6 +190,23 @@ fn parse_pid(args: &[String], index: usize) -> Result<u32> {
     raw.parse::<u32>().map_err(|_| {
         AppError::new(format!(
             "invalid PID '{raw}': expected a 32-bit unsigned integer"
+        ))
+    })
+}
+
+fn parse_number(args: &[String], index: usize, label: &str) -> Result<usize> {
+    let raw = args
+        .get(index)
+        .ok_or_else(|| AppError::new(format!("missing {label}\n\n{USAGE}")))?;
+
+    let parsed = match raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+        Some(hex) => usize::from_str_radix(hex, 16),
+        None => raw.parse::<usize>(),
+    };
+
+    parsed.map_err(|_| {
+        AppError::invalid_argument(format!(
+            "invalid {label} '{raw}': expected a decimal or 0x-prefixed hexadecimal number"
         ))
     })
 }
@@ -193,10 +251,39 @@ mod tests {
     }
 
     #[test]
+    fn parses_memory_read() {
+        assert_eq!(
+            parse(&args(&["memory", "read", "42", "0x1000", "64"])).unwrap(),
+            Command::MemoryRead {
+                pid: 42,
+                address: 0x1000,
+                length: 64
+            }
+        );
+        assert_eq!(
+            parse(&args(&["memory", "read", "42", "4096", "0x40"])).unwrap(),
+            Command::MemoryRead {
+                pid: 42,
+                address: 4096,
+                length: 64
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_memory_read_arguments() {
+        assert!(parse(&args(&["memory", "read", "1", "0x1000"])).is_err());
+        assert!(parse(&args(&["memory", "read", "1", "zzz", "4"])).is_err());
+        assert!(parse(&args(&["memory", "read", "1", "0x1000", "0"])).is_err());
+        assert!(parse(&args(&["memory", "read", "1", "0x1000", "4", "x"])).is_err());
+        assert!(parse(&args(&["memory", "read", "1", "0x1000", "0x200000"])).is_err());
+    }
+
+    #[test]
     fn parses_pe_path() {
         let parsed = parse(&args(&["pe", "info", r"C:\path\file.exe"])).unwrap();
         assert!(
-            matches!(parsed, Command::PeInfo(path) if path == PathBuf::from(r"C:\path\file.exe"))
+            matches!(parsed, Command::PeInfo(path) if path.as_path() == std::path::Path::new(r"C:\path\file.exe"))
         );
     }
 
