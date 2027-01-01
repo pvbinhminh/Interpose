@@ -1,11 +1,11 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use interpose::memory::MemoryRegion;
 use interpose::module::ModuleInfo;
 use interpose::pe::PeInfo;
 use interpose::process::{ProcessDetail, ProcessSummary};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub fn print_processes(processes: &[ProcessSummary]) {
-    println!("{:<7} {:<7} {:<9} {}", "PID", "PPID", "Threads", "Name");
+    println!("{:<7} {:<7} {:<9} Name", "PID", "PPID", "Threads");
     for process in processes {
         println!(
             "{:<7} {:<7} {:<9} {}",
@@ -75,7 +75,7 @@ pub fn print_process(process: &ProcessDetail) {
 
 pub fn print_modules(pid: u32, modules: &[ModuleInfo]) {
     println!("Modules for PID {pid}:");
-    println!("{:<16} {:<12} {:<40} {}", "Base", "Size", "Name", "Path");
+    println!("{:<16} {:<12} {:<40} Path", "Base", "Size", "Name");
     for module in modules {
         println!(
             "{:<16} {:<12} {:<40} {}",
@@ -90,19 +90,48 @@ pub fn print_modules(pid: u32, modules: &[ModuleInfo]) {
 pub fn print_memory_regions(pid: u32, regions: &[MemoryRegion]) {
     println!("Memory regions for PID {pid}:");
     println!(
-        "{:<18} {:<14} {:<10} {:<22} {}",
-        "Base", "Size", "State", "Protection", "Type"
+        "{:<18} {:<14} {:<10} {:<14} Type",
+        "Base", "Size", "State", "Protection"
     );
     for region in regions {
         println!(
-            "{:<18} {:<14} {:<10} {:<22} {}",
+            "{:<18} {:<14} {:<10} {:<14} {}",
             hex(region.base),
             human_size(region.size),
-            format_state(region.state),
-            format_protect(region.protect),
-            format_memory_type(region.memory_type)
+            region.state.label(),
+            region.protect,
+            region.memory_type.label()
         );
     }
+}
+
+pub fn print_memory_bytes(pid: u32, address: usize, bytes: &[u8]) {
+    println!(
+        "Memory at 0x{address:X} in PID {pid} ({} bytes):",
+        bytes.len()
+    );
+    for (row, chunk) in bytes.chunks(16).enumerate() {
+        println!("{}", format_hex_row(address + row * 16, chunk));
+    }
+}
+
+fn format_hex_row(address: usize, chunk: &[u8]) -> String {
+    let hex_part = chunk
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let ascii: String = chunk
+        .iter()
+        .map(|&byte| {
+            if (0x20..0x7f).contains(&byte) {
+                byte as char
+            } else {
+                '.'
+            }
+        })
+        .collect();
+    format!("{address:016X}  {hex_part:<47}  {ascii}")
 }
 
 pub fn print_pe(info: &PeInfo) {
@@ -136,10 +165,23 @@ pub fn print_pe(info: &PeInfo) {
     println!("  DllCharacteristics: 0x{:04X}", info.dll_characteristics);
     println!("  RVA/size directories: {}", info.number_of_rva_and_sizes);
 
+    if !info.data_directories.is_empty() {
+        println!("\nData directories:");
+        for (index, directory) in info.data_directories.iter().enumerate() {
+            if directory.virtual_address == 0 && directory.size == 0 {
+                continue;
+            }
+            println!(
+                "  [{index:>2}] RVA 0x{:X}  size 0x{:X}",
+                directory.virtual_address, directory.size
+            );
+        }
+    }
+
     println!("\nSections:");
     println!(
-        "{:<12} {:<12} {:<12} {:<14} {:<14} {}",
-        "Name", "VirtSize", "RawSize", "VirtualAddr", "RawPtr", "Characteristics"
+        "{:<12} {:<12} {:<12} {:<14} {:<14} Characteristics",
+        "Name", "VirtSize", "RawSize", "VirtualAddr", "RawPtr"
     );
     for section in &info.sections {
         println!(
@@ -203,48 +245,6 @@ fn human_size(bytes: u64) -> String {
     } else {
         format!("{value:.2} {}", UNITS[unit])
     }
-}
-
-fn format_state(state: u32) -> &'static str {
-    match state {
-        0x0000_1000 => "COMMIT",
-        0x0000_2000 => "RESERVE",
-        0x0001_0000 => "FREE",
-        _ => "UNKNOWN",
-    }
-}
-
-fn format_memory_type(memory_type: u32) -> &'static str {
-    match memory_type {
-        0x0100_0000 => "IMAGE",
-        0x0004_0000 => "MAPPED",
-        0x0002_0000 => "PRIVATE",
-        _ => "UNKNOWN",
-    }
-}
-
-fn format_protect(protect: u32) -> String {
-    let access = match protect & 0xFF {
-        0x02 => "R--",
-        0x04 => "RW-",
-        0x08 => "RW-",
-        0x10 => "--X",
-        0x20 => "R-X",
-        0x40 => "RWX",
-        0x80 => "RWX",
-        _ => "---",
-    };
-    let mut text = String::from(access);
-    if protect & 0x0000_0100 != 0 {
-        text.push_str("+G");
-    }
-    if protect & 0x0000_0200 != 0 {
-        text.push_str("+N");
-    }
-    if protect & 0x0000_0800 != 0 {
-        text.push_str("+W");
-    }
-    text
 }
 
 fn format_machine(machine: u16) -> String {
@@ -394,10 +394,13 @@ mod tests {
     }
 
     #[test]
-    fn formats_protection() {
-        assert_eq!(format_protect(0x04), "RW-");
-        assert_eq!(format_protect(0x20), "R-X");
-        assert_eq!(format_protect(0x40 | 0x100), "RWX+G");
+    fn formats_hex_rows() {
+        let row = format_hex_row(0x1000, &[0x4D, 0x5A, 0x00, 0x41]);
+        assert!(row.starts_with("0000000000001000  4D 5A 00 41"));
+        assert!(row.ends_with("MZ.A"));
+
+        let ascii = format_hex_row(0, b"hello");
+        assert!(ascii.ends_with("hello"));
     }
 
     #[test]

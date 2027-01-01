@@ -2,6 +2,9 @@
 name = "interpose-cli"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Command-line front end for the interpose library"
 
 [[bin]]
 name = "interpose-cli"

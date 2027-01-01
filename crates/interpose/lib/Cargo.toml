@@ -2,6 +2,11 @@
 name = "interpose"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Inspect local Windows processes: enumeration, modules, memory, and PE headers"
+readme = "../../../README.md"
 
 [lib]
+name = "interpose"
 crate-type = ["rlib", "cdylib"]

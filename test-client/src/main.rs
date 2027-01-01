@@ -1,7 +1,4 @@
-
-
-use interpose::{Result,process};
-
+use interpose::{Result, process};
 
 const TARGET_NAME: &str = "test-client.exe";
 
