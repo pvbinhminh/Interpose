@@ -1,78 +1,15 @@
-use std::os::windows::raw::HANDLE;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 
-use crate::{AppError, Result,memory};
+use crate::{AppError, Result, memory, winapi};
 
-
-type BOOL = i32;
-
-const PROCESS_QUERY_INFORMATION: u32 = 0x0400;
-const PROCESS_VM_READ: u32 = 0x0010;
-const TH32CS_SNAPPROCESS: u32 = 0x00000002;
-const STILL_ACTIVE: u32 = 259;
-
-const FILETIME_TO_UNIX_EPOCH: u64 = 11_644_473_600 * 10_000_000;
-
-/// A Win32 handle that owns its resource and closes it on drop.
-///
-/// The handle is created by `OpenProcess` or `CreateToolhelp32Snapshot`, so it
-/// is owned exclusively here. `CloseHandle` must be called exactly once.
-pub struct Handle(HANDLE);
-
-impl Handle {
-    pub fn from_raw(handle: HANDLE) -> Option<Self> {
-        let invalid = -1_isize as HANDLE;
-        (!handle.is_null() && handle != invalid).then_some(Self(handle))
-    }
-
-    pub fn as_raw(&self) -> HANDLE {
-        self.0
-    }
-}
-
-impl Drop for Handle {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` is a non-null handle returned by a Win32 call and is
-        // not shared with anything else, so closing it here releases it once.
-        unsafe {
-            CloseHandle(self.0);
-        }
-    }
-}
-
-#[repr(C)]
-#[allow(dead_code)] // Only some fields are read; the rest define the Win32 layout.
-struct ProcessEntry32 {
-    dw_size: u32,
-    cnt_usage: u32,
-    th32_process_id: u32,
-    th32_default_heap_id: usize,
-    th32_module_id: u32,
-    cnt_threads: u32,
-    th32_parent_process_id: u32,
-    pc_pri_class_base: i32,
-    dw_flags: u32,
-    sz_exe_file: [u16; 260],
-}
-
-#[repr(C)]
-#[allow(dead_code)] // Only some fields are read; the rest define the Win32 layout.
-struct ProcessMemoryCounters {
-    page_fault_count: u32,
-    working_set_size: usize,
-    quota_peak_paged_pool_usage: usize,
-    quota_non_paged_pool_usage: usize,
-    pagefile_usage: usize,
-    quota_peak_pagefile_usage: usize,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct FileTime {
-    low_date_time: u32,
-    high_date_time: u32,
-}
+use crate::winapi::{
+    Handle, 
+    PROCESS_QUERY_INFORMATION, PROCESS_VM_READ, STILL_ACTIVE, FILETIME_TO_UNIX_EPOCH, 
+    GetLastError, QueryFullProcessImageNameW, GetProcessTimes, 
+    FileTime, GetPriorityClass, ProcessMemoryCounters, 
+    GetProcessMemoryInfo, GetExitCodeProcess, OpenProcess, CreateToolhelp32Snapshot,
+     Process32FirstW, Process32NextW,TH32CS_SNAPPROCESS,ProcessEntry32};
 
 
 pub struct ProcessSummary {
@@ -106,37 +43,9 @@ pub struct Process{
 
 
 unsafe extern "system" {
-    fn CloseHandle(hObject: HANDLE) -> BOOL;
-    fn CreateToolhelp32Snapshot(dwFlags: u32, th32ProcessID: u32) -> HANDLE;
-    fn Process32FirstW(hSnapshot: HANDLE, lppe: *mut ProcessEntry32) -> BOOL;
-    fn Process32NextW(hSnapshot: HANDLE, lppe: *mut ProcessEntry32) -> BOOL;
-    fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: BOOL, dwProcessId: u32) -> HANDLE;
-    fn GetLastError() -> u32;
-    fn QueryFullProcessImageNameW(
-        hProcess: HANDLE,
-        dwFlags: u32,
-        lpExeName: *mut u16,
-        lpdwSize: *mut u32,
-    ) -> BOOL;
-    fn GetProcessTimes(
-        hProcess: HANDLE,
-        lpCreationTime: *mut FileTime,
-        lpExitTime: *mut FileTime,
-        lpKernelTime: *mut FileTime,
-        lpUserTime: *mut FileTime,
-    ) -> BOOL;
-    fn GetExitCodeProcess(hProcess: HANDLE, lpExitCode: *mut u32) -> BOOL;
-    fn GetPriorityClass(hProcess: HANDLE) -> u32;
 }
 
-#[link(name = "psapi")]
-unsafe extern "system" {
-    fn GetProcessMemoryInfo(
-        hProcess: HANDLE,
-        lpProcessMemory: *mut ProcessMemoryCounters,
-        cb: u32,
-    ) -> BOOL;
-}
+
 
 pub fn list_processes() -> Result<Vec<ProcessSummary>> {
     let snapshot = Handle::from_raw(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) })
@@ -166,7 +75,7 @@ pub fn list_processes() -> Result<Vec<ProcessSummary>> {
 
 pub fn get_process_detail(pid: u32) -> Result<(ProcessDetail,Handle)> {
     let summary = list_processes()?.into_iter().find(|entry| entry.pid == pid);
-    let handle = open_process(pid)?;
+    let handle = open_process(pid, PROCESS_QUERY_INFORMATION | PROCESS_VM_READ)?;
 
     let mut path_buffer = vec![0u16; 32768];
     let mut path_length = path_buffer.len() as u32;
@@ -265,8 +174,10 @@ pub fn get_process_detail(pid: u32) -> Result<(ProcessDetail,Handle)> {
     Ok((detail, handle))
 }
 
-pub fn open_process(pid: u32) -> Result<Handle> {
-    let handle = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, 0, pid) };
+
+
+pub fn open_process(pid: u32, access: u32) -> Result<Handle> {
+    let handle = unsafe { OpenProcess(access, 0, pid) };
     if handle.is_null() {
         return Err(AppError::win32(
             &format!("OpenProcess(PID {pid})"),
@@ -337,7 +248,7 @@ impl Process {
     pub fn read_memory(&self, address: usize, buffer: &mut [u8]) -> Result<usize> {
         let mut bytes_read: usize = 0;
         let ok = unsafe {
-            memory::ReadProcessMemory(
+            winapi::ReadProcessMemory(
                 self.handle.as_raw(),
                 address as *const std::ffi::c_void,
                 buffer.as_mut_ptr() as *mut std::ffi::c_void,
@@ -348,7 +259,7 @@ impl Process {
         if ok == 0 {
             return Err(AppError::win32(
                 &format!("ReadProcessMemory(PID {}, Address {:#X})", self.detail.pid, address),
-                unsafe { memory::GetLastError() },
+                unsafe { winapi::GetLastError() },
             ));
         }
         Ok(bytes_read)
@@ -357,7 +268,7 @@ impl Process {
     pub fn write_memory(&self, address: usize, buffer: &[u8]) -> Result<usize> {
         let mut bytes_written: usize = 0;
         let ok = unsafe {
-            memory::WriteProcessMemory(
+            winapi::WriteProcessMemory(
                 self.handle.as_raw(),
                 address as *mut std::ffi::c_void,
                 buffer.as_ptr() as *const std::ffi::c_void,
@@ -368,7 +279,7 @@ impl Process {
         if ok == 0 {
             return Err(AppError::win32(
                 &format!("WriteProcessMemory(PID {}, Address {:#X})", self.detail.pid, address),
-                unsafe { memory::GetLastError() },
+                unsafe { winapi::GetLastError() },
             ));
         }
         Ok(bytes_written)
